@@ -379,6 +379,26 @@ public:
     bool isTextureGenerating() const;
     bool isRigGenerating() const;
     void collectCutFaceList(std::vector<QString>& cutFaces) const;
+    // "LeftArm" <-> "RightArm": the bone an x-mirrored copy of an edge is bound to
+    static QString mirroredBoneName(const QString& boneName)
+    {
+        QString swapped = boneName;
+        if (swapped.contains("Left"))
+            swapped.replace("Left", "Right");
+        else
+            swapped.replace("Right", "Left");
+        return swapped;
+    }
+    // whether the edge, or its mirrored copy, is bound to the bone
+    bool edgeUsesBone(const Document::Edge& edge, const QString& boneName) const
+    {
+        if (edge.boneName.isEmpty())
+            return false;
+        if (edge.boneName == boneName)
+            return true;
+        const Document::Part* part = findPart(edge.partId);
+        return part && part->xMirrored && mirroredBoneName(edge.boneName) == boneName;
+    }
     float getOriginX(bool rotated = false) const
     {
         if (rotated)

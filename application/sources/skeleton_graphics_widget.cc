@@ -27,6 +27,8 @@ SkeletonGraphicsWidget::SkeletonGraphicsWidget(const Document* document)
     setFrameStyle(QFrame::NoFrame);
 
     setAlignment(Qt::AlignCenter);
+    // the symmetry axis and mirrored spheres are painted over the whole view
+    setViewportUpdateMode(QGraphicsView::FullViewportUpdate);
 
     setScene(new QGraphicsScene());
 
@@ -1773,6 +1775,44 @@ bool SkeletonGraphicsWidget::mousePress(QMouseEvent* event)
                 }
                 QPointF unifiedMainPos = scenePosToUnified(mainProfile);
                 QPointF unifiedSidePos = scenePosToUnified(sideProfile);
+                // Symmetry drawing: a chain started away from the front view's centre line
+                // is mirrored across it; one started on the line is a single central chain.
+                bool mirrorNewPart = false;
+                bool startedInSideView = false;
+                if (m_symmetryDrawing && !m_rotated) {
+                    if (!m_document->originSettled()) {
+                        // no reference picture yet: take the middles of the two views
+                        float aspect = canvasAspectRatio();
+                        emit moveOriginBy(aspect * 0.25f - m_document->getOriginX(),
+                            0.5f - m_document->getOriginY(),
+                            aspect * 0.75f - m_document->getOriginZ());
+                    }
+                    float axisX = m_document->getOriginX();
+                    float snapDistance = sceneRadiusToUnified(m_cursorNodeItem->radius()) * 0.5f;
+                    bool nearAxis = std::abs(unifiedMainPos.x() - axisX) <= snapDistance;
+                    if (nullptr == m_addFromNodeItem) {
+                        // the half of the canvas clicked tells which view is being drawn in
+                        QPointF cursor = scenePosToUnified(m_cursorNodeItem->origin());
+                        startedInSideView = cursor.x() > (axisX + m_document->getOriginZ()) * 0.5f;
+                        if (startedInSideView) {
+                            // drawn in the side view: it starts on the centre line
+                            unifiedMainPos = QPointF(axisX, cursor.y());
+                            unifiedSidePos = cursor;
+                        } else {
+                            // drawn in the front view: it starts at the middle depth
+                            unifiedSidePos.setX(m_document->getOriginZ());
+                            if (nearAxis)
+                                unifiedMainPos.setX(axisX);
+                            else
+                                mirrorNewPart = true;
+                        }
+                    } else if (nearAxis && Document::Profile::Main == m_addFromNodeItem->profile()) {
+                        const Document::Node* fromNode = m_document->findNode(m_addFromNodeItem->id());
+                        const Document::Part* fromPart = fromNode ? m_document->findPart(fromNode->partId) : nullptr;
+                        if (fromPart && !fromPart->xMirrored)
+                            unifiedMainPos.setX(axisX);
+                    }
+                }
                 if (isFloatEqual(m_lastAddedX, unifiedMainPos.x()) && isFloatEqual(m_lastAddedY, unifiedMainPos.y()) && isFloatEqual(m_lastAddedZ, unifiedSidePos.x()))
                     return true;
                 m_lastAddedX = unifiedMainPos.x();
@@ -1782,6 +1822,18 @@ bool SkeletonGraphicsWidget::mousePress(QMouseEvent* event)
                     emit addNode(unifiedMainPos.y(), unifiedMainPos.x(), unifiedSidePos.x(), sceneRadiusToUnified(m_cursorNodeItem->radius()), nullptr == m_addFromNodeItem ? dust3d::Uuid() : m_addFromNodeItem->id());
                 else
                     emit addNode(unifiedMainPos.x(), unifiedMainPos.y(), unifiedSidePos.x(), sceneRadiusToUnified(m_cursorNodeItem->radius()), nullptr == m_addFromNodeItem ? dust3d::Uuid() : m_addFromNodeItem->id());
+                if (startedInSideView && nullptr != m_addFromNodeItem) {
+                    // go on drawing in the side view
+                    auto newItemIt = nodeItemMap.find(m_addFromNodeItem->id());
+                    if (newItemIt != nodeItemMap.end())
+                        m_addFromNodeItem = newItemIt->second.second;
+                }
+                if (mirrorNewPart && nullptr != m_addFromNodeItem) {
+                    // the node just added is now the one to continue from
+                    const Document::Node* newNode = m_document->findNode(m_addFromNodeItem->id());
+                    if (newNode)
+                        emit setPartXmirrorState(newNode->partId, true);
+                }
                 emit groupOperationAdded();
                 return true;
             }
@@ -2385,8 +2437,73 @@ bool SkeletonGraphicsWidget::keyRelease(QKeyEvent* event)
     return false;
 }
 
+void SkeletonGraphicsWidget::setSymmetryDrawing(bool enabled)
+{
+    m_symmetryDrawing = enabled;
+    viewport()->update();
+}
+
+void SkeletonGraphicsWidget::drawForeground(QPainter* painter, const QRectF& rect)
+{
+    QGraphicsView::drawForeground(painter, rect);
+    if (m_canvasSize.isEmpty() || (m_canvasItem && !m_canvasItem->isVisible()))
+        return;
+
+    bool settled = m_document->originSettled();
+    float axisX = settled ? m_document->getOriginX() : canvasAspectRatio() * 0.25f;
+
+    painter->save();
+    painter->setBrush(Qt::NoBrush);
+
+    if (m_symmetryDrawing && !m_rotated) {
+        QColor axisColor = Theme::blue;
+        axisColor.setAlphaF(0.6f);
+        QPen axisPen(axisColor, 1, Qt::DashDotLine);
+        axisPen.setCosmetic(true);
+        painter->setPen(axisPen);
+        qreal sceneAxisX = scenePosFromUnified(QPointF(axisX, 0)).x();
+        painter->drawLine(QPointF(sceneAxisX, 0), QPointF(sceneAxisX, m_canvasSize.height()));
+    }
+
+    if (settled) {
+        QColor ghostColor = Theme::red;
+        ghostColor.setAlphaF(0.55f);
+        QPen ghostPen(ghostColor, 1, Qt::DashLine);
+        ghostPen.setCosmetic(true);
+        painter->setPen(ghostPen);
+
+        // reflected in the document's X, then shown the way the front view shows nodes
+        auto mirroredPos = [&](const Document::Node* node) {
+            float x = 2.0f * m_document->getOriginX() - node->getX();
+            return scenePosFromUnified(m_rotated ? QPointF(node->getY(), x) : QPointF(x, node->getY()));
+        };
+        auto isMirrored = [&](dust3d::Uuid partId) {
+            const Document::Part* part = m_document->findPart(partId);
+            return part && part->xMirrored && part->isEditVisible();
+        };
+        for (const auto& it : nodeItemMap) {
+            const Document::Node* node = m_document->findNode(it.first);
+            if (nullptr == node || !isMirrored(node->partId))
+                continue;
+            float radius = sceneRadiusFromUnified(node->radius);
+            painter->drawEllipse(mirroredPos(node), radius, radius);
+        }
+        for (const auto& it : edgeItemMap) {
+            const Document::Edge* edge = m_document->findEdge(it.first);
+            if (nullptr == edge || edge->nodeIds.size() != 2 || !isMirrored(edge->partId))
+                continue;
+            const Document::Node* from = m_document->findNode(edge->nodeIds[0]);
+            const Document::Node* to = m_document->findNode(edge->nodeIds[1]);
+            if (from && to)
+                painter->drawLine(mirroredPos(from), mirroredPos(to));
+        }
+    }
+    painter->restore();
+}
+
 void SkeletonGraphicsWidget::originChanged()
 {
+    viewport()->update();
     if (!m_document->originSettled()) {
         m_mainOriginItem->hide();
         m_sideOriginItem->hide();

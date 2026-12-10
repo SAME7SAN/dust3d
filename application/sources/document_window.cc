@@ -54,6 +54,7 @@
 #include <QPushButton>
 #include <QRandomGenerator>
 #include <QScrollArea>
+#include <QSettings>
 #include <QTabBar>
 #include <QTabWidget>
 #include <QTableWidget>
@@ -577,6 +578,15 @@ DocumentWindow::DocumentWindow()
     });
     m_viewMenu->addAction(m_toggleRotationAction);
 
+    QAction* symmetryAction = new QAction(tr("Symmetry Drawing"), this);
+    symmetryAction->setCheckable(true);
+    symmetryAction->setChecked(QSettings().value("symmetryDrawing", true).toBool());
+    connect(symmetryAction, &QAction::toggled, this, [this](bool checked) {
+        QSettings().setValue("symmetryDrawing", checked);
+        m_canvasGraphicsWidget->setSymmetryDrawing(checked);
+    });
+    m_viewMenu->addAction(symmetryAction);
+
     m_toggleColorAction = new QAction(tr("Toggle Color"), this);
     connect(m_toggleColorAction, &QAction::triggered, this, &DocumentWindow::toggleRenderColor);
     m_viewMenu->addAction(m_toggleColorAction);
@@ -863,6 +873,10 @@ DocumentWindow::DocumentWindow()
     connect(m_document, &Document::partDisableStateChanged, canvasGraphicsWidget, &SkeletonGraphicsWidget::partVisibleStateChanged);
     connect(m_document, &Document::cleanup, canvasGraphicsWidget, &SkeletonGraphicsWidget::removeAllContent);
     connect(m_document, &Document::originChanged, canvasGraphicsWidget, &SkeletonGraphicsWidget::originChanged);
+    canvasGraphicsWidget->setSymmetryDrawing(QSettings().value("symmetryDrawing", true).toBool());
+    connect(m_document, &Document::skeletonChanged, canvasGraphicsWidget, [canvasGraphicsWidget]() {
+        canvasGraphicsWidget->viewport()->update();
+    });
     connect(m_document, &Document::checkPart, canvasGraphicsWidget, &SkeletonGraphicsWidget::selectPartAllById);
     connect(m_document, &Document::enableBackgroundBlur, canvasGraphicsWidget, &SkeletonGraphicsWidget::enableBackgroundBlur);
     connect(m_document, &Document::disableBackgroundBlur, canvasGraphicsWidget, &SkeletonGraphicsWidget::disableBackgroundBlur);

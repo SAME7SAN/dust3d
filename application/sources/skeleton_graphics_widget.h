@@ -124,6 +124,7 @@ public:
     bool inputWheelEventFromOtherWidget(QWheelEvent* event);
     bool rotated();
     const QImage* loadedTurnaroundImage() const;
+    void setSymmetryDrawing(bool enabled);
 
 protected:
     void mouseMoveEvent(QMouseEvent* event) override;
@@ -133,6 +134,7 @@ protected:
     void mouseDoubleClickEvent(QMouseEvent* event) override;
     void keyPressEvent(QKeyEvent* event) override;
     void keyReleaseEvent(QKeyEvent* event) override;
+    void drawForeground(QPainter* painter, const QRectF& rect) override;
 public slots:
     void nodeAdded(dust3d::Uuid nodeId);
     void edgeAdded(dust3d::Uuid edgeId);
@@ -300,6 +302,7 @@ private:
     ModelWidget* m_modelWidget = nullptr;
     float m_turnaroundOpacity = 0.25f;
     bool m_rotated = false;
+    bool m_symmetryDrawing = true;
     bool m_nodeSelectionEnabled = true;
     QImage* m_backgroundImage = nullptr;
     // The document's own area: the unified square of the front view beside that of the side

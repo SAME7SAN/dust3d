@@ -28,6 +28,7 @@
 #include <QThread>
 #include <QTreeView>
 #include <QVBoxLayout>
+#include <algorithm>
 #include <rapidxml.hpp>
 #include <string>
 
@@ -331,7 +332,7 @@ bool BoneManageWidget::eventFilter(QObject* watched, QEvent* event)
                     } else {
                         std::set<dust3d::Uuid> edgeIds;
                         for (const auto& it : m_document->edgeMap) {
-                            if (it.second.boneName == boneName)
+                            if (m_document->edgeUsesBone(it.second, boneName))
                                 edgeIds.insert(it.first);
                         }
                         m_skeletonGraphicsWidget->highlightEdges(edgeIds);
@@ -445,8 +446,8 @@ bool BoneManageWidget::loadRigFromXml(const QString& filePath)
 
         // Parse bones
         for (rapidxml::xml_node<>* boneElement = rigElement->first_node("bone");
-            boneElement;
-            boneElement = boneElement->next_sibling("bone")) {
+             boneElement;
+             boneElement = boneElement->next_sibling("bone")) {
 
             BoneNode bone;
 
@@ -557,7 +558,7 @@ void BoneManageWidget::selectBoneEdges()
         return;
     m_skeletonGraphicsWidget->unselectAll();
     for (const auto& it : m_document->edgeMap) {
-        if (it.second.boneName == m_selectedBoneName)
+        if (m_document->edgeUsesBone(it.second, m_selectedBoneName))
             m_skeletonGraphicsWidget->addSelectEdgeOnSideProfile(it.first);
     }
 }
@@ -663,7 +664,7 @@ void BoneManageWidget::updateBoneTreeView(const QString& rigType)
 void BoneManageWidget::clearBoneAssignments(const QString& boneName)
 {
     for (auto& it : m_document->edgeMap) {
-        if (it.second.boneName == boneName)
+        if (m_document->edgeUsesBone(it.second, boneName))
             m_document->setEdgeBoneName(it.first, QString());
     }
     m_document->saveSnapshot();
@@ -702,7 +703,8 @@ void BoneManageWidget::clearBoneChainAssignments(const QString& boneName)
     }
 
     for (auto& it : m_document->edgeMap) {
-        if (boneNames.count(it.second.boneName))
+        if (boneNames.count(it.second.boneName)
+            || std::any_of(boneNames.begin(), boneNames.end(), [&](const QString& name) { return m_document->edgeUsesBone(it.second, name); }))
             m_document->setEdgeBoneName(it.first, QString());
     }
     m_document->saveSnapshot();
@@ -714,8 +716,14 @@ void BoneManageWidget::updateBoneTreeLabels()
     // Count edges per bone
     std::map<QString, int> edgeCounts;
     for (const auto& it : m_document->edgeMap) {
-        if (!it.second.boneName.isEmpty())
-            edgeCounts[it.second.boneName]++;
+        if (it.second.boneName.isEmpty())
+            continue;
+        edgeCounts[it.second.boneName]++;
+        // an x-mirrored part also binds its copy to the bone of the other side
+        QString mirrored = Document::mirroredBoneName(it.second.boneName);
+        const Document::Part* part = m_document->findPart(it.second.partId);
+        if (part && part->xMirrored && mirrored != it.second.boneName)
+            edgeCounts[mirrored]++;
     }
 
     // Update all items in the model
