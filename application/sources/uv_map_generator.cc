@@ -1233,17 +1233,17 @@ void UvMapGenerator::bakeSurfaceDetailColors()
             double footprint = triangle.worldPerUv / width;
             dust3d::Color color = chart->pattern ? chart->pattern->colorAt(frame.position, frame.normal, footprint) : chart->baseColor;
             if (nullptr != chart->seam) {
-                double small = 0.0;
+                double smallWeight = 0.0;
                 for (size_t i = 0; i < 3; ++i)
-                    small += std::max(0.0, w[i]) * triangle.cornerSmall[i];
+                    smallWeight += std::max(0.0, w[i]) * triangle.cornerSmall[i];
                 // (one part's colour up to the middle of the join and the other's from there,
                 // with a short blend between: a seam, not a gradient smeared over both)
-                small = std::max(0.0, std::min(1.0, (small - 0.4) / 0.2));
-                small = small * small * (3.0 - 2.0 * small);
+                smallWeight = std::max(0.0, std::min(1.0, (smallWeight - 0.4) / 0.2));
+                smallWeight = smallWeight * smallWeight * (3.0 - 2.0 * smallWeight);
                 const auto& from = chart->seam->colorLarge;
                 const auto& to = chart->seam->colorSmall;
-                color = dust3d::Color(from.r() + (to.r() - from.r()) * small, from.g() + (to.g() - from.g()) * small,
-                    from.b() + (to.b() - from.b()) * small, from.alpha() + (to.alpha() - from.alpha()) * small);
+                color = dust3d::Color(from.r() + (to.r() - from.r()) * smallWeight, from.g() + (to.g() - from.g()) * smallWeight,
+                    from.b() + (to.b() - from.b()) * smallWeight, from.alpha() + (to.alpha() - from.alpha()) * smallWeight);
             }
             if (chart->folds) {
                 // the creases a little darker (they catch less light in any engine)
